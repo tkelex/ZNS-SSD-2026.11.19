@@ -1,0 +1,28 @@
+diff --git a/linux/arch/x86/entry/Makefile b/linux/arch/x86/entry/Makefile
+index 08bf95dbc91126d25fc93cdc55526f6cbb064977..96ce30550430f68ccba78965121beb39edc62a88 100644
+--- a/linux/arch/x86/entry/Makefile
++++ b/linux/arch/x86/entry/Makefile
+@@ -21,7 +21,7 @@ CFLAGS_syscall_64.o		+= $(call cc-option,-Wno-override-init,)
+ CFLAGS_syscall_32.o		+= $(call cc-option,-Wno-override-init,)
+ CFLAGS_syscall_x32.o		+= $(call cc-option,-Wno-override-init,)
+ 
+-obj-y				:= entry_$(BITS).o thunk_$(BITS).o syscall_$(BITS).o
++obj-y				:= entry_$(BITS).o syscall_$(BITS).o
+ obj-y				+= common.o
+ 
+ obj-y				+= vdso/
+diff --git a/linux/arch/x86/um/Makefile b/linux/arch/x86/um/Makefile
+index 77f70b969d1439a71c8b4f44c42083de46a40b0f..e663597139ca60d9c7a254c68b9fce3ff05baa08 100644
+--- a/linux/arch/x86/um/Makefile
++++ b/linux/arch/x86/um/Makefile
+@@ -27,8 +27,8 @@ else
+ 
+ obj-y += syscalls_64.o vdso/
+ 
+-subarch-y = ../lib/csum-partial_64.o ../lib/memcpy_64.o ../entry/thunk_64.o
+-
++# subarch-y = ../lib/csum-partial_64.o ../lib/memcpy_64.o ../entry/thunk_64.o
++obj-y := entry_$(BITS).o syscall_$(BITS).o
+ endif
+ 
+ subarch-$(CONFIG_MODULES) += ../kernel/module.o

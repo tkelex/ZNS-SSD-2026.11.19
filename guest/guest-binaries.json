@@ -1,0 +1,66 @@
+{
+  "host": "femu-tail",
+  "utc": "2026-11-29T08:45:22.697886+00:00",
+  "directories": {
+    "baseline": {
+      "db_bench": {
+        "sha256": "517d4ff14e8746a3f0ffed912b6161342b245e3ceab6edaf23df5672cbd109dc",
+        "bytes": 8498864
+      },
+      "ycsb": {
+        "sha256": "8aec6ae1f14ebd41922f58466e3681e2cd05ce64d8782876185eaff30fe2d5f6",
+        "bytes": 7717864
+      },
+      "zenfs": {
+        "sha256": "912adfb6d6e320ab9249a273032f889121f015598f87090a8b1e486d45dd5129",
+        "bytes": 7301688
+      },
+      "verify": {
+        "sha256": "ce6a7549d1c4378427f53d3f2c677c4252d585243de17abe6abe25b72625c900",
+        "bytes": 7330360
+      }
+    },
+    "cczns": {
+      "db_bench": {
+        "sha256": "3b83a6dde211d47dc988c7f481c7b4edc4deb0b9f78cd69f77f5d817dbfd953c",
+        "bytes": 8527536
+      },
+      "ycsb": {
+        "sha256": "0af8d09077c42a3a63fa4ef56728498972fb6bd574c7b6d252665c6f644ff644",
+        "bytes": 7750632
+      },
+      "zenfs": {
+        "sha256": "75724356d99f55a24b6eb6d81f14685f8eb7d9d6d90da822bbd3f8162b929769",
+        "bytes": 7334456
+      },
+      "verify": {
+        "sha256": "69e0bebebac1fdbdd2fa6041c24bfca67e3ab9bfa639cc5e0fcf96a11994e251",
+        "bytes": 7363128
+      }
+    },
+    "sst": {
+      "db_bench": {
+        "sha256": "cd956f85c85e43c4cb539e6928dd69c854e0d8500dc016ab479d92efadc92d4b",
+        "bytes": 8519344
+      },
+      "ycsb": {
+        "sha256": "adfb3b95b7bdbe3e5cb17075203c80fcf9dfbf491ba444b0d13505d677a92e2c",
+        "bytes": 7738344
+      },
+      "zenfs": {
+        "sha256": "8c582f64b24d421d00d7259cd6e9dd11ad06ba3f6741285050a9af65d9f60f93",
+        "bytes": 7313976
+      },
+      "verify": {
+        "sha256": "5ff3379a4bb678e0f6e3e044f96e96bb22b8e12410f185e40e623c7ca406af3e",
+        "bytes": 7346744
+      }
+    }
+  },
+  "scheme_directory": {
+    "baseline": "baseline",
+    "cczns": "cczns",
+    "heat-aware-only": "sst",
+    "co-design": "sst"
+  }
+}

@@ -1,0 +1,169 @@
+diff --git a/core/client.h b/core/client.h
+index 84ed97db233489e495127c79072821754d6cb6a9..44d67d35639b51f362cf452b703dd54a0a595797 100644
+--- a/core/client.h
++++ b/core/client.h
+@@ -21,9 +21,11 @@
+ namespace ycsbc {
+ 
+ inline int ClientThread(ycsbc::DB *db, ycsbc::CoreWorkload *wl, const int num_ops, bool is_loading,
+-                        bool init_db, bool cleanup_db, utils::CountDownLatch *latch, utils::RateLimiter *rlim) {
++                        bool init_db, bool cleanup_db, utils::CountDownLatch *latch, utils::RateLimiter *rlim,
++                        int64_t seed, uint32_t stream) {
+ 
+   try {
++    utils::SeedThreadRandom(seed, stream);
+     if (init_db) {
+       db->Init();
+     }
+diff --git a/core/ycsbc.cc b/core/ycsbc.cc
+index ac8e9117a9cc9fde0ac7a56d42f3811a847bcaf7..51a78c89cc5382ff934cb3cdc6bb10c3de436875 100644
+--- a/core/ycsbc.cc
++++ b/core/ycsbc.cc
+@@ -97,6 +97,10 @@ int main(const int argc, const char *argv[]) {
+ 
+   const int num_threads = stoi(props.GetProperty("threadcount", "1"));
+ 
++  const int64_t seed = std::stoll(props.GetProperty("workloadseed", "-1"));
++  ycsbc::utils::SeedThreadRandom(seed, 0);
++  if (seed >= 0) std::cout << "YCSB_WORKLOAD_SEED=" << seed << std::endl;
++
+   ycsbc::Measurements *measurements = ycsbc::CreateMeasurements(&props);
+   if (measurements == nullptr) {
+     std::cerr << "Unknown measurements name" << std::endl;
+@@ -141,7 +145,7 @@ int main(const int argc, const char *argv[]) {
+       }
+ 
+       client_threads.emplace_back(std::async(std::launch::async, ycsbc::ClientThread, dbs[i], &wl,
+-                                             thread_ops, true, true, !do_transaction, &latch, nullptr));
++                                             thread_ops, true, true, !do_transaction, &latch, nullptr, seed, 1 + 2 * i));
+     }
+     assert((int)client_threads.size() == num_threads);
+ 
+@@ -156,6 +160,7 @@ int main(const int argc, const char *argv[]) {
+       status_future.wait();
+     }
+ 
++    std::cout << "Load histogram " << measurements->GetStatusMsg() << std::endl;
+     std::cout << "Load runtime(sec): " << runtime << std::endl;
+     std::cout << "Load operations(ops): " << sum << std::endl;
+     std::cout << "Load throughput(ops/sec): " << sum / runtime << std::endl;
+@@ -197,7 +202,7 @@ int main(const int argc, const char *argv[]) {
+       }
+       rate_limiters.push_back(rlim);
+       client_threads.emplace_back(std::async(std::launch::async, ycsbc::ClientThread, dbs[i], &wl,
+-                                             thread_ops, false, !do_load, true, &latch, rlim));
++                                             thread_ops, false, !do_load, true, &latch, rlim, seed, 2 + 2 * i));
+     }
+ 
+     std::future<void> rlim_future;
+@@ -218,6 +223,7 @@ int main(const int argc, const char *argv[]) {
+       status_future.wait();
+     }
+ 
++    std::cout << "Run histogram " << measurements->GetStatusMsg() << std::endl;
+     std::cout << "Run runtime(sec): " << runtime << std::endl;
+     std::cout << "Run operations(ops): " << sum << std::endl;
+     std::cout << "Run throughput(ops/sec): " << sum / runtime << std::endl;
+diff --git a/rocksdb/rocksdb_db.cc b/rocksdb/rocksdb_db.cc
+index 7dcaf06609f1380edc2df0ce8ac0cc1ce0db1d48..8061a1a22764b749544387f1b1be82d0022c978f 100644
+--- a/rocksdb/rocksdb_db.cc
++++ b/rocksdb/rocksdb_db.cc
+@@ -16,6 +16,10 @@
+ #include <rocksdb/filter_policy.h>
+ #include <rocksdb/merge_operator.h>
+ #include <rocksdb/status.h>
++#include <rocksdb/statistics.h>
++
++#include <cstdio>
++#include <cinttypes>
+ #include <rocksdb/utilities/options_util.h>
+ #include <rocksdb/write_batch.h>
+ 
+@@ -197,6 +201,9 @@ void RocksdbDB::Init() {
+   opt.create_if_missing = true;
+   std::vector<rocksdb::ColumnFamilyDescriptor> cf_descs;
+   GetOptions(props, &opt, &cf_descs);
++  if (utils::StrToBool(props.GetProperty("rocksdb.enable_statistics", "false"))) {
++    opt.statistics = rocksdb::CreateDBStatistics();
++  }
+ #ifdef USE_MERGEUPDATE
+   opt.merge_operator.reset(new YCSBUpdateMerge);
+ #endif
+@@ -229,7 +236,22 @@ void RocksdbDB::Cleanup() {
+       cf_handles_[i] = nullptr;
+     }
+   }
++  cf_handles_.clear();
++  auto statistics = db_->GetDBOptions().statistics;
++  rocksdb::Status close_status = db_->Close();
+   delete db_;
++  db_ = nullptr;
++  if (!close_status.ok()) {
++    throw utils::Exception(std::string("RocksDB Close: ") + close_status.ToString());
++  }
++  if (statistics) {
++    std::printf("rocksdb.bytes.written=%" PRIu64 "\n"
++                "rocksdb.flush.write.bytes=%" PRIu64 "\n"
++                "rocksdb.compact.write.bytes=%" PRIu64 "\n",
++                statistics->getTickerCount(rocksdb::BYTES_WRITTEN),
++                statistics->getTickerCount(rocksdb::FLUSH_WRITE_BYTES),
++                statistics->getTickerCount(rocksdb::COMPACT_WRITE_BYTES));
++  }
+ }
+ 
+ void RocksdbDB::GetOptions(const utils::Properties &props, rocksdb::Options *opt,
+@@ -295,6 +317,14 @@ void RocksdbDB::GetOptions(const utils::Properties &props, rocksdb::Options *opt
+     if (val != 0) {
+       opt->max_bytes_for_level_base = val;
+     }
++    if (props.ContainsKey("rocksdb.max_bytes_for_level_multiplier")) {
++      opt->max_bytes_for_level_multiplier =
++          std::stod(props.GetProperty("rocksdb.max_bytes_for_level_multiplier"));
++    }
++    if (props.ContainsKey("rocksdb.level_compaction_dynamic_level_bytes")) {
++      opt->level_compaction_dynamic_level_bytes = utils::StrToBool(
++          props.GetProperty("rocksdb.level_compaction_dynamic_level_bytes"));
++    }
+     val = std::stoi(props.GetProperty(PROP_WRITE_BUFFER_SIZE, PROP_WRITE_BUFFER_SIZE_DEFAULT));
+     if (val != 0) {
+       opt->write_buffer_size = val;
+diff --git a/utils/utils.h b/utils/utils.h
+index f227bdc8e8ff0e741192c4f2fe4b1d893956b0e5..9ec9f43e959069eeaf208f484726ae14cb8b91a5 100644
+--- a/utils/utils.h
++++ b/utils/utils.h
+@@ -48,17 +48,28 @@ inline uint64_t FNVHash64(uint64_t val) {
+ 
+ inline uint64_t Hash(uint64_t val) { return FNVHash64(val); }
+ 
++inline std::minstd_rand& ThreadRandomEngine(bool integers) {
++  static thread_local std::minstd_rand integer_engine(std::random_device{}());
++  static thread_local std::minstd_rand real_engine(std::random_device{}());
++  return integers ? integer_engine : real_engine;
++}
++
++inline void SeedThreadRandom(int64_t seed, uint32_t stream) {
++  if (seed < 0) return;
++  for (bool integers : {false, true}) {
++    std::seed_seq sequence{static_cast<uint32_t>(seed),
++                           static_cast<uint32_t>(static_cast<uint64_t>(seed) >> 32),
++                           stream, static_cast<uint32_t>(integers)};
++    ThreadRandomEngine(integers).seed(sequence);
++  }
++}
++
+ inline uint32_t ThreadLocalRandomInt() {
+-  static thread_local std::random_device rd;
+-  static thread_local std::minstd_rand rn(rd());
+-  return rn();
++  return ThreadRandomEngine(true)();
+ }
+ 
+ inline double ThreadLocalRandomDouble(double min = 0.0, double max = 1.0) {
+-  static thread_local std::random_device rd;
+-  static thread_local std::minstd_rand rn(rd());
+-  static thread_local std::uniform_real_distribution<double> uniform(min, max);
+-  return uniform(rn);
++  return std::uniform_real_distribution<double>(min, max)(ThreadRandomEngine(false));
+ }
+ 
+ ///

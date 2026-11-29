@@ -1,0 +1,126 @@
+[
+  {
+    "component": "rocksdb",
+    "repository": "facebook/rocksdb",
+    "commit": "c2467b141e840fdba5b3a1810763043e56449fb9",
+    "files": [
+      {
+        "path": "db/builder.cc",
+        "base_git_blob": "bb0d7c418149ada0a2998b94aced575bb91c2d61",
+        "patched_git_blob": "7f844120dce8ccb3c435fd0fb43c09052f1a0637",
+        "sha256": "1cfd25174251484cf3db58c3cf62d3792429db7fdc33e46899bcc0ee6efdcf65"
+      },
+      {
+        "path": "db/compaction/compaction_job.cc",
+        "base_git_blob": "a490aa81a9ef4aa0b2a40809d9bfe93a1be4b687",
+        "patched_git_blob": "463c5340bb65253ab5455de3760b57d458c350ec",
+        "sha256": "80aed9522057790517084420c785dffc591cdbde9f716cc7bb570765c6ba0e98"
+      },
+      {
+        "path": "file/sst_io_properties.h",
+        "base_git_blob": "0000000000000000000000000000000000000000",
+        "patched_git_blob": "391755382433ea27a3c6facdd625160b134ab707",
+        "sha256": "d53db04877eb00fa02e50f92b44f26b9b9c3386df980c41e2744d6fa616a0729"
+      },
+      {
+        "path": "file/writable_file_writer.cc",
+        "base_git_blob": "4fadf1d71a3aa03fd2cd4ef9c5d06bd74dc998d5",
+        "patched_git_blob": "6e16dd634ed3599b1f705d29f7a9d74996b74438",
+        "sha256": "b0cf40c58a9c49e2911373546be9d850f0e1e1812f9522f6cbc6865e971dd492"
+      }
+    ]
+  },
+  {
+    "component": "zenfs",
+    "repository": "westerndigitalcorporation/zenfs",
+    "commit": "a2c3e4e92c8ee1daac07024ad7fad822beeea523",
+    "files": [
+      {
+        "path": "fs/fs_zenfs.cc",
+        "base_git_blob": "7161d9218ace04dccf9b287616f6b010fb95c3e5",
+        "patched_git_blob": "90ab13f94533ab76e842a64cf2eb4cf60ae6352c",
+        "sha256": "a25bd3c3828c287a3dcd36399bf274112ddbeeb75bc5db82ed1be47883cbf3c7"
+      },
+      {
+        "path": "fs/io_zenfs.cc",
+        "base_git_blob": "30eea530412002884453af46d15c40393faff4a2",
+        "patched_git_blob": "c2304cb0562f7ec5e89e9c2757ef53bb182296aa",
+        "sha256": "f731ef3700ec5056e92eb6a4845139a381398180bd3f47bb654124673600f225"
+      },
+      {
+        "path": "fs/io_zenfs.h",
+        "base_git_blob": "41d28de24f6b35c5e70a3864f245463a3bc8a146",
+        "patched_git_blob": "3fe512e07b232c3eba2c5923075ea0557ebf894c",
+        "sha256": "4d5241afbd22ead243109c9607db1feaba23fd96e82a613eb745a4d141e2c3e6"
+      },
+      {
+        "path": "fs/zbd_zenfs.cc",
+        "base_git_blob": "d36f4b642b0a9e41fe92223d39312dabc44b9c4d",
+        "patched_git_blob": "7e3e925f8f418bc71a6ddb59f13296d0cf083d7b",
+        "sha256": "992b69cd52c888d9a6d95b533e86c97aa884d63db00891c1f7bb305a2a402e80"
+      },
+      {
+        "path": "fs/zbd_zenfs.h",
+        "base_git_blob": "597bdcf03dbf93712a650a629560316fb81d9a4b",
+        "patched_git_blob": "a12362428a54e5e10eaa250b6b7243e4884e2cb9",
+        "sha256": "88da3d2bc63aed53997a1450981b0921c0b6fe4530aa72038dc4eae893fdacfb"
+      }
+    ]
+  },
+  {
+    "component": "YCSB-cpp",
+    "repository": "ls4154/YCSB-cpp",
+    "commit": "b8e5cc1446a3df02f09d045b045434bdebf27405",
+    "files": [
+      {
+        "path": "core/client.h",
+        "base_git_blob": "84ed97db233489e495127c79072821754d6cb6a9",
+        "patched_git_blob": "44d67d35639b51f362cf452b703dd54a0a595797",
+        "sha256": "39277182883fee81dd449ffbf2a408138653c958975974e74f48271d4fe1aad1"
+      },
+      {
+        "path": "core/ycsbc.cc",
+        "base_git_blob": "ac8e9117a9cc9fde0ac7a56d42f3811a847bcaf7",
+        "patched_git_blob": "51a78c89cc5382ff934cb3cdc6bb10c3de436875",
+        "sha256": "b7d8143e97d49723af3a41f40c9b605bb25e4dd3a301391b0d240cdb7a676596"
+      },
+      {
+        "path": "rocksdb/rocksdb_db.cc",
+        "base_git_blob": "7dcaf06609f1380edc2df0ce8ac0cc1ce0db1d48",
+        "patched_git_blob": "8061a1a22764b749544387f1b1be82d0022c978f",
+        "sha256": "6287fb7ec43213676d91ee4d73d0f77019828d45414f41220ed623c9049158e4"
+      },
+      {
+        "path": "utils/utils.h",
+        "base_git_blob": "f227bdc8e8ff0e741192c4f2fe4b1d893956b0e5",
+        "patched_git_blob": "9ec9f43e959069eeaf208f484726ae14cb8b91a5",
+        "sha256": "012b8871b796a522e0ea603973bfc3ce7cb5b5a5a58a812ac97dcd1067b07325"
+      }
+    ]
+  },
+  {
+    "component": "CCZNS",
+    "repository": "yingjia-wang/CCZNS",
+    "commit": "f94914657b33b0437c81605b3c56ced2c0c70b82",
+    "files": [
+      {
+        "path": "rocksdb/file/file_prefetch_buffer.cc",
+        "base_git_blob": "d0da6fc01ddb88efa02bb9dd087f4196d4fb20d4",
+        "patched_git_blob": "663e6c3de8a6a8613d2daf4ccb3ad0c4c7d020ac",
+        "sha256": "b226ec23045667eea9cb7c30e65a934e6ebf185336707607710b760d5a086ecd"
+      },
+      {
+        "path": "rocksdb/table/block_fetcher.cc",
+        "base_git_blob": "1beaa9b9c96fdde3ea962c0fa35a704cb8d0fd48",
+        "patched_git_blob": "35aba9ea24e22d23a8f974d660e9a4bdf42f4789",
+        "sha256": "5b409ff0b3a4fc083f3acf619fb326f05c751744f28257ec00f94c9e9df437b6"
+      },
+      {
+        "path": "zenfs/fs/io_zenfs.cc",
+        "base_git_blob": "08213dfa4d59c7f91b8cfa3fc80531b1d1c03fc2",
+        "patched_git_blob": "35a29c108c224a7cf3d9f1359064d3379c3d6c66",
+        "sha256": "fab6bd03180c2fc0953e61afd496d596f45e5a4b1392ac85c465dd9d4e2c9c14"
+      }
+    ]
+  }
+]
