@@ -1,0 +1,386 @@
+diff --git a/fs/fs_zenfs.cc b/fs/fs_zenfs.cc
+index 7161d9218ace04dccf9b287616f6b010fb95c3e5..90ab13f94533ab76e842a64cf2eb4cf60ae6352c 100644
+--- a/fs/fs_zenfs.cc
++++ b/fs/fs_zenfs.cc
+@@ -21,6 +21,7 @@
+ 
+ #include "rocksdb/utilities/object_registry.h"
+ #include "snapshot.h"
++#include "file/sst_io_properties.h"
+ #include "util/coding.h"
+ #include "util/crc32c.h"
+ 
+@@ -789,6 +790,22 @@ IOStatus ZenFS::OpenWritableFile(const std::string& filename,
+     zoneFile = std::make_shared<ZoneFile>(zbd_, next_file_id_++);
+     zoneFile->SetFileModificationTime(time(0));
+     zoneFile->AddLinkName(fname);
++    const auto& properties = file_opts.io_options.property_bag;
++    auto number = properties.find(sst_io::kNumber);
++    auto level = properties.find(sst_io::kLevel);
++    if (number != properties.end() || level != properties.end()) {
++      uint64_t parsed_number;
++      unsigned parsed_level;
++      if (number == properties.end() || level == properties.end() ||
++          !sst_io::ParseUnsigned(number->second, &parsed_number) ||
++          !sst_io::ParseUnsigned(level->second, &parsed_level) ||
++          parsed_number == 0 || parsed_level > 254) {
++        return IOStatus::InvalidArgument("Malformed SST file number or output level");
++      }
++      s = zbd_->EnableSstIO();
++      if (!s.ok()) return s;
++      zoneFile->SetSst(parsed_number, static_cast<uint8_t>(parsed_level));
++    }
+ 
+     /* RocksDB does not set the right io type(!)*/
+     if (ends_with(fname, ".log")) {
+diff --git a/fs/io_zenfs.cc b/fs/io_zenfs.cc
+index 30eea530412002884453af46d15c40393faff4a2..c2304cb0562f7ec5e89e9c2757ef53bb182296aa 100644
+--- a/fs/io_zenfs.cc
++++ b/fs/io_zenfs.cc
+@@ -7,6 +7,7 @@
+ #if !defined(ROCKSDB_LITE) && !defined(OS_WIN)
+ 
+ #include "io_zenfs.h"
++#include "file/sst_io_properties.h"
+ 
+ #include <assert.h>
+ #include <errno.h>
+@@ -269,6 +270,11 @@ void ZoneFile::ClearExtents() {
+ IOStatus ZoneFile::CloseWR() {
+   IOStatus s;
+   if (open_for_wr_) {
++    if (sent_sst_data_) {
++      s = zbd_->FinishSst(sst_number_, sst_level_, sst_valid_bytes_);
++      if (!s.ok()) return s;
++      sent_sst_data_ = false;
++    }
+     /* Mark up the file as being closed */
+     extent_start_ = NO_EXTENT;
+     s = PersistMetadata();
+@@ -458,6 +464,21 @@ IOStatus ZoneFile::AllocateNewZone() {
+   return PersistMetadata();
+ }
+ 
++IOStatus ZoneFile::AppendToActiveZone(char* data, uint32_t wire, uint32_t valid) {
++  if (sst_number_ == 0) return active_zone_->Append(data, wire);
++  if (valid == 0 || valid > wire)
++    return IOStatus::InvalidArgument("Invalid SST write length");
++  IOStatus s = zbd_->RegisterSst(sst_number_, sst_level_, active_zone_->wp_,
++                                 wire, valid);
++  if (!s.ok()) return s;
++  s = active_zone_->Append(data, wire);
++  if (s.ok()) {
++    sent_sst_data_ = true;
++    sst_valid_bytes_ += valid;
++  }
++  return s;
++}
++
+ /* Byte-aligned writes without a sparse header */
+ IOStatus ZoneFile::BufferedAppend(char* buffer, uint32_t data_size) {
+   uint32_t left = data_size;
+@@ -485,7 +506,7 @@ IOStatus ZoneFile::BufferedAppend(char* buffer, uint32_t data_size) {
+ 
+     uint64_t extent_length = wr_size;
+ 
+-    s = active_zone_->Append(buffer, wr_size + pad_sz);
++    s = AppendToActiveZone(buffer, wr_size + pad_sz, wr_size);
+     if (!s.ok()) return s;
+ 
+     extents_.push_back(
+@@ -572,7 +593,7 @@ IOStatus ZoneFile::SparseAppend(char* sparse_buffer, uint32_t data_size) {
+ }
+ 
+ /* Assumes that data and size are block aligned */
+-IOStatus ZoneFile::Append(void* data, int data_size) {
++IOStatus ZoneFile::Append(void* data, int data_size, uint32_t valid_size) {
+   uint32_t left = data_size;
+   uint32_t wr_size, offset = 0;
+   IOStatus s = IOStatus::OK();
+@@ -598,7 +619,9 @@ IOStatus ZoneFile::Append(void* data, int data_size) {
+     wr_size = left;
+     if (wr_size > active_zone_->capacity_) wr_size = active_zone_->capacity_;
+ 
+-    s = active_zone_->Append((char*)data + offset, wr_size);
++    const uint32_t valid = std::min(wr_size, valid_size);
++    s = AppendToActiveZone(static_cast<char*>(data) + offset, wr_size, valid);
++    valid_size -= valid;
+     if (!s.ok()) return s;
+ 
+     file_size_ += wr_size;
+@@ -966,7 +989,7 @@ IOStatus ZonedWritableFile::Append(const Slice& data,
+     s = BufferedWrite(data);
+     buffer_mtx_.unlock();
+   } else {
+-    s = zoneFile_->Append((void*)data.data(), data.size());
++    s = zoneFile_->Append((void*)data.data(), data.size(), data.size());
+     if (s.ok()) wp += data.size();
+   }
+ 
+@@ -974,7 +997,7 @@ IOStatus ZonedWritableFile::Append(const Slice& data,
+ }
+ 
+ IOStatus ZonedWritableFile::PositionedAppend(const Slice& data, uint64_t offset,
+-                                             const IOOptions& /*options*/,
++                                             const IOOptions& options,
+                                              IODebugContext* /*dbg*/) {
+   IOStatus s;
+   ZenFSMetricsLatencyGuard guard(zoneFile_->GetZBDMetrics(),
+@@ -996,7 +1019,13 @@ IOStatus ZonedWritableFile::PositionedAppend(const Slice& data, uint64_t offset,
+     s = BufferedWrite(data);
+     buffer_mtx_.unlock();
+   } else {
+-    s = zoneFile_->Append((void*)data.data(), data.size());
++    uint32_t valid = data.size();
++    const auto hint = options.property_bag.find(sst_io::kValidBytes);
++    if (hint != options.property_bag.end() &&
++        (!sst_io::ParseUnsigned(hint->second, &valid) || !valid || valid > data.size())) {
++      return IOStatus::InvalidArgument("Invalid direct-write SST length");
++    }
++    s = zoneFile_->Append((void*)data.data(), data.size(), valid);
+     if (s.ok()) wp += data.size();
+   }
+ 
+diff --git a/fs/io_zenfs.h b/fs/io_zenfs.h
+index 41d28de24f6b35c5e70a3864f245463a3bc8a146..3fe512e07b232c3eba2c5923075ea0557ebf894c 100644
+--- a/fs/io_zenfs.h
++++ b/fs/io_zenfs.h
+@@ -65,6 +65,10 @@ class ZoneFile {
+   IOType io_type_; /* Only used when writing */
+   uint64_t file_size_;
+   uint64_t file_id_;
++  uint64_t sst_number_ = 0;
++  uint8_t sst_level_ = 0;
++  uint64_t sst_valid_bytes_ = 0;
++  bool sent_sst_data_ = false;
+ 
+   uint32_t nr_synced_extents_ = 0;
+   bool open_for_wr_ = false;
+@@ -89,7 +93,11 @@ class ZoneFile {
+   bool IsOpenForWR();
+   IOStatus PersistMetadata();
+ 
+-  IOStatus Append(void* buffer, int data_size);
++  IOStatus Append(void* buffer, int data_size, uint32_t valid_size);
++  void SetSst(uint64_t number, uint8_t level) {
++    sst_number_ = number;
++    sst_level_ = level;
++  }
+   IOStatus BufferedAppend(char* data, uint32_t size);
+   IOStatus SparseAppend(char* data, uint32_t size);
+   IOStatus SetWriteLifeTimeHint(Env::WriteLifeTimeHint lifetime);
+@@ -145,6 +153,7 @@ class ZoneFile {
+   const std::vector<std::string>& GetLinkFiles() const { return linkfiles_; }
+ 
+  private:
++  IOStatus AppendToActiveZone(char* data, uint32_t wire, uint32_t valid);
+   void ReleaseActiveZone();
+   void SetActiveZone(Zone* zone);
+   IOStatus CloseActiveZone();
+diff --git a/fs/zbd_zenfs.cc b/fs/zbd_zenfs.cc
+index d36f4b642b0a9e41fe92223d39312dabc44b9c4d..7e3e925f8f418bc71a6ddb59f13296d0cf083d7b 100644
+--- a/fs/zbd_zenfs.cc
++++ b/fs/zbd_zenfs.cc
+@@ -13,11 +13,14 @@
+ #include <fcntl.h>
+ #include <libzbd/zbd.h>
+ #include <linux/blkzoned.h>
++#include <linux/nvme_ioctl.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/ioctl.h>
+ #include <unistd.h>
+ 
++#include <cinttypes>
++#include <cstdio>
+ #include <cstdlib>
+ #include <fstream>
+ #include <iostream>
+@@ -152,8 +155,10 @@ IOStatus Zone::Append(char *data, uint32_t size) {
+   while (left) {
+     ret = pwrite(fd, ptr, left, wp_);
+     if (ret < 0) {
++      if (errno == EINTR) continue;
+       return IOStatus::IOError(strerror(errno));
+     }
++    if (ret == 0) return IOStatus::IOError("Zone append made no progress");
+ 
+     ptr += ret;
+     wp_ += ret;
+@@ -198,6 +203,130 @@ std::string ZonedBlockDevice::ErrorToString(int err) {
+   return "";
+ }
+ 
++IOStatus ZonedBlockDevice::SstCommand(uint8_t op, uint64_t number, uint8_t level,
++                                     uint64_t offset, uint32_t wire,
++                                     uint32_t valid, uint32_t* result) {
++  nvme_admin_cmd cmd{};
++  cmd.opcode = 0xc0;
++  cmd.nsid = sst_namespace_;
++  cmd.cdw2 = valid;
++  cmd.cdw10 = 0x53540000u | (uint32_t(level) << 8) | op;
++  cmd.cdw11 = uint32_t(offset);
++  cmd.cdw12 = uint32_t(offset >> 32);
++  cmd.cdw13 = wire;
++  cmd.cdw14 = uint32_t(number);
++  cmd.cdw15 = uint32_t(number >> 32);
++  int rc = ioctl(write_f_, NVME_IOCTL_ADMIN_CMD, &cmd);
++  if (rc < 0) return IOStatus::IOError("SST admin ioctl", strerror(errno));
++  if (rc > 0) return IOStatus::IOError("SST admin NVMe status", std::to_string(rc));
++  if (result) *result = cmd.result;
++  return IOStatus::OK();
++}
++
++IOStatus ZonedBlockDevice::EnableSstIO() {
++  if (sst_namespace_ != 0) return IOStatus::OK();
++  int nsid = ioctl(write_f_, NVME_IOCTL_ID);
++  if (nsid <= 0) return IOStatus::IOError("NVME_IOCTL_ID", strerror(errno));
++  sst_namespace_ = static_cast<uint32_t>(nsid);
++  uint32_t version = 0;
++  IOStatus s = SstCommand(3, 0, 0, 0, 0, 0, &version);
++  if (s.ok() && version != 0x53540002u)
++    s = IOStatus::NotSupported("SST protocol version");
++  uint32_t mode = 0;
++  if (s.ok()) s = SstCommand(4, 0, 0, 0, 0, 0, &mode);
++  if (s.ok() && mode > 1) s = IOStatus::NotSupported("SST allocation mode");
++  host_selects_zones_ = (mode == 1);
++  if (s.ok() && host_selects_zones_) {
++    s = SstCommand(4, 0, 0, 1, 0, 0, &physical_zone_count_);
++    if (s.ok()) s = SstCommand(4, 0, 0, 2, 0, 0, &physical_zone_bytes_);
++    if (s.ok() && (!physical_zone_count_ || !physical_zone_bytes_)) {
++      s = IOStatus::InvalidArgument("Empty SST device geometry");
++    }
++    for (unsigned heat = 0; heat < next_sst_zone_.size(); ++heat) {
++      next_sst_zone_[heat] = uint64_t(heat) * physical_zone_count_ / 3;
++    }
++  }
++  if (!s.ok()) sst_namespace_ = 0;
++  return s;
++}
++
++IOStatus ZonedBlockDevice::GrantSstZone(uint64_t number, uint8_t level) {
++  const unsigned heat = level <= 1 ? 0 : level == 2 ? 1 : 2;
++  uint32_t candidate = next_sst_zone_[heat];
++  for (uint32_t n = 0; n < physical_zone_count_; ++n) {
++    uint32_t state = 0;
++    IOStatus s = SstCommand(4, number, level, (uint64_t(candidate) << 32) | 4u,
++                            0, 0, &state);
++    if (!s.ok()) return s;
++    if (state == 0) {
++      uint32_t result = 0;
++      s = SstCommand(5, number, level, candidate, 0, 0, &result);
++      if (!s.ok()) return s;
++      if (result == 0) {
++        next_sst_zone_[heat] = (uint64_t(candidate) + 1) % physical_zone_count_;
++        std::fprintf(stderr, "SST_HOST_GRANT number=%" PRIu64
++                     " level=%u zone=%u\n", number, unsigned(level), candidate);
++        return IOStatus::OK();
++      }
++      if (result != 1) return IOStatus::IOError("Unexpected SST grant result");
++    }
++    candidate = (uint64_t(candidate) + 1) % physical_zone_count_;
++  }
++  return IOStatus::NoSpace("No free physical zone for this SST");
++}
++
++IOStatus ZonedBlockDevice::ReserveAndSubmit(uint8_t op, uint64_t number,
++                                           uint8_t level, uint64_t offset,
++                                           uint32_t wire, uint32_t valid) {
++  // The device holds reservations until the corresponding data is consumed.
++  // Multiple files can write concurrently after returning from registration.
++  if (!host_selects_zones_)
++    return SstCommand(op, number, level, offset, wire, valid);
++  const uint64_t needed = op == 2 ? 64 :
++      uint64_t(valid) + ((uint64_t(wire) + 4095) / 4096) * 256 + 512;
++  std::lock_guard<std::mutex> guard(sst_grants_mtx_);
++  uint32_t available = 0;
++  IOStatus s = SstCommand(4, number, level, 3, 0, 0, &available);
++  if (!s.ok()) return s;
++  for (uint64_t grants = 0; grants <= physical_zone_count_; ++grants) {
++    if (available >= needed) {
++      uint32_t result = 0;
++      s = SstCommand(op, number, level, offset, wire, valid, &result);
++      if (!s.ok() || result == 0) return s;
++      if (result != 1) return IOStatus::IOError("Unexpected SST reservation result");
++    }
++    s = GrantSstZone(number, level);
++    if (!s.ok()) return s;
++    s = SstCommand(4, number, level, 3, 0, 0, &available);
++    if (!s.ok()) return s;
++  }
++  return IOStatus::NoSpace("SST reservation exceeds device capacity");
++}
++
++IOStatus ZonedBlockDevice::RegisterSst(uint64_t number, uint8_t level,
++                                      uint64_t offset, uint32_t wire,
++                                      uint32_t valid) {
++  return ReserveAndSubmit(1, number, level, offset, wire, valid);
++}
++
++IOStatus ZonedBlockDevice::FinishSst(uint64_t number, uint8_t level,
++                                    uint64_t expected) {
++  IOStatus s = ReserveAndSubmit(2, number, level, 0, 0, 0);
++  if (!s.ok()) return s;
++  uint32_t fields[4]{};
++  for (unsigned i = 0; i < 4; ++i) {
++    s = SstCommand(6, number, level, i, 0, 0, &fields[i]);
++    if (!s.ok()) return s;
++  }
++  const uint64_t accepted = (uint64_t(fields[3]) << 32) | fields[2];
++  if (accepted != expected)
++    return IOStatus::Corruption("Controller acknowledged incorrect SST length");
++  std::fprintf(stderr, "SST_HOST_ACK number=%" PRIu64
++               " level=%u valid=%" PRIu64 " last_zone=%u switches=%u\n",
++               number, unsigned(level), accepted, fields[0], fields[1]);
++  return IOStatus::OK();
++}
++
+ IOStatus ZonedBlockDevice::CheckScheduler() {
+   std::ostringstream path;
+   std::string s = filename_;
+diff --git a/fs/zbd_zenfs.h b/fs/zbd_zenfs.h
+index 597bdcf03dbf93712a650a629560316fb81d9a4b..a12362428a54e5e10eaa250b6b7243e4884e2cb9 100644
+--- a/fs/zbd_zenfs.h
++++ b/fs/zbd_zenfs.h
+@@ -16,6 +16,7 @@
+ #include <time.h>
+ #include <unistd.h>
+ 
++#include <array>
+ #include <atomic>
+ #include <condition_variable>
+ #include <mutex>
+@@ -87,6 +88,13 @@ class ZonedBlockDevice {
+   int read_f_;
+   int read_direct_f_;
+   int write_f_;
++  uint32_t sst_namespace_ = 0;
++  uint32_t physical_zone_count_ = 0;
++  uint32_t physical_zone_bytes_ = 0;
++  bool host_selects_zones_ = false;
++  std::array<uint32_t, 3> next_sst_zone_{};
++  std::mutex sst_grants_mtx_;
++  IOStatus GrantSstZone(uint64_t number, uint8_t level);
+   time_t start_time_;
+   std::shared_ptr<Logger> logger_;
+   uint32_t finish_threshold_ = 0;
+@@ -121,6 +129,19 @@ class ZonedBlockDevice {
+ 
+   IOStatus Open(bool readonly, bool exclusive);
+   IOStatus CheckScheduler();
++  // Serialized during ZenFS file creation, before any tagged writes.
++  IOStatus EnableSstIO();
++  IOStatus RegisterSst(uint64_t number, uint8_t level, uint64_t offset,
++                       uint32_t wire, uint32_t valid);
++  IOStatus FinishSst(uint64_t number, uint8_t level, uint64_t expected);
++ private:
++  IOStatus ReserveAndSubmit(uint8_t op, uint64_t number, uint8_t level,
++                            uint64_t offset, uint32_t wire, uint32_t valid);
++  IOStatus SstCommand(uint8_t op, uint64_t number, uint8_t level,
++                      uint64_t offset, uint32_t wire, uint32_t valid,
++                      uint32_t* result = nullptr);
++
++ public:
+ 
+   Zone *GetIOZone(uint64_t offset);
+ 
