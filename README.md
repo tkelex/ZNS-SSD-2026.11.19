@@ -1,4 +1,6 @@
-# RocksDB、ZenFS 与 FEMU 的 ZNS 压缩实验
+# co-design 分支
+
+ZenFS 根据 SST 热度选择物理区，FEMU 在文件整个写入期间保持编码状态，跨区写完后返回实际写入位置和字节数。
 
 每个分支可独立构建。当前分支的 `scheme.json` 决定设备启动参数，`experiment.py` 选择配套的 FEMU、RocksDB 和 ZenFS。仓库保存了实际改动的源码、补丁和版本信息。构建脚本获取指定的上游版本并应用补丁。
 
@@ -56,4 +58,4 @@ python3 bench/collect.py "$LAB/suite/runs" "$LAB/tables" --require-repeats 3
 
 四组向客体暴露 96 个 128 MiB 逻辑区和 4 KiB LBA。虚拟机有 4 个 vCPU 和 3 GiB 内存，前台负载使用单线程，值长为 1,024 字节。共用 2 MiB 写缓冲、2 MiB 目标 SST、4 MiB 层级基准容量和 L0 触发阈值 4。db_bench 的覆盖和随机更新分别接在顺序或随机建库之后。YCSB 分别保留 load 和 run，run 的 A、B、C、F、Write-heavy 分别为 50% 读/50% 更新、95% 读/5% 更新、纯读、50% 读/50% 读改写、纯更新。
 
-每次运行的 `guest/logs` 保存原始输出，`guest/commands.json` 保存实参、时间和退出码，`provenance.json` 保存控制器、内核和客体程序哈希，`device.jsonl` 保存模拟设备事件。吞吐和每类操作的 P99 来自对应阶段的工具输出。YCSB 的吞吐以事务数计；Workload F 的一次读改写会在 READ 和 UPDATE 直方图中各贡献一个样本，因此两者分别报告 P99。RocksDB 层写放大按同阶段的（flush 写出字节 + compaction 写出字节）/ RocksDB 用户写入字节计算，分母为零时留空。设备表统计整次虚拟机运行，含准备和重开读。CCZNS 和新方案各自的设备计数口径见 [controller/README.md](controller/README.md)。
+每次运行的 `guest/logs` 保存原始输出，`guest/commands.json` 保存实参、时间和退出码，`provenance.json` 保存控制器、内核和客体程序哈希，`device.jsonl` 保存模拟设备事件。吞吐和每类操作的 P99 来自对应阶段的工具输出。YCSB 的吞吐以事务数计。Workload F 的一次读改写会在 READ 和 UPDATE 直方图中各贡献一个样本，因此两者分别报告 P99。RocksDB 层写放大按同阶段的（flush 写出字节 + compaction 写出字节）/ RocksDB 用户写入字节计算，分母为零时留空。设备表统计整次虚拟机运行，含准备和重开读。CCZNS 和新方案各自的设备计数口径见 [controller/README.md](controller/README.md)。
