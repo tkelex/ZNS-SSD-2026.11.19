@@ -47,6 +47,8 @@ python3 bench/run_vm.py "$LAB/config/$scheme.json" db-fillrandom "$LAB/trial-$sc
 
 两种热度方案的功能校验将模拟物理区缩到 64 KiB，并额外采集物理输出。可用 `python3 controller/verify_capture.py "$LAB/verify-$scheme/device.jsonl" --capture "$LAB/verify-$scheme/physical.bin"` 独立解码。正式负载使用 128 MiB 逻辑区和默认物理区大小，关闭物理归档。
 
+用当前分支的 `python3 bench/verify_path.py RUN_DIR` 可以复核已有运行。脚本检查主机压缩参数和 FEMU 设备事件。两种热度方案还按每次 SST 的创建与关闭核对帧边界和有效字节，同一文件号在数据库重开后再次使用时单独计数。
+
 ## 四组对照与原始记录
 
 将四个分支生成的机器配置集中在同一个目录，分别指向对应二进制、固件和客体包。以下命令串行完成 6 个 db_bench 负载和 5 个 YCSB 负载，每轮随机安排负载顺序和组内顺序。三轮分别使用种子 73、74、75。已完成的运行带有 `validated` 标记，结果目录中的 `suite.json` 记录执行顺序、参数和镜像哈希。

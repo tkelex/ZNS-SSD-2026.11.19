@@ -94,6 +94,7 @@ def device(path, scheme):
     totals=collections.Counter()
     partitions=collections.defaultdict(collections.Counter)
     file_zones=collections.defaultdict(set)
+    generation=collections.Counter()
     streams=set()
     for line in path.open(encoding="utf-8"):
         r=json.loads(line)
@@ -113,7 +114,9 @@ def device(path, scheme):
                 raise ValueError("Physical fragments do not match encoded byte count")
             fid, level, codec=r["file"], r["level"], r["codec"]
             streams.add(r["stream"])
-            file_zones[fid].update(span[0] for span in r["spans"])
+            # A reopened RocksDB can reuse an old file number. A close
+            # terminates that SST's lifetime even if a later SST has the same ID.
+            file_zones[(fid,generation[fid])].update(span[0] for span in r["spans"])
             parts=partitions[(level,codec)]
             for col,key in (("input","input_bytes"),("encoded","encoded_bytes")):
                 totals[col]+=r[key]
@@ -127,6 +130,7 @@ def device(path, scheme):
             totals["hints"]+=1
         if e=="close":
             totals["closes"]+=1
+            generation[r["file"]]+=1
     if not totals["events"]:
         raise ValueError("No device evidence")
     if scheme!="baseline" and not totals["input"]:
