@@ -1,0 +1,241 @@
+diff --git a/rocksdb/file/file_prefetch_buffer.cc b/rocksdb/file/file_prefetch_buffer.cc
+index d0da6fc01ddb88efa02bb9dd087f4196d4fb20d4..663e6c3de8a6a8613d2daf4ccb3ad0c4c7d020ac 100644
+--- a/rocksdb/file/file_prefetch_buffer.cc
++++ b/rocksdb/file/file_prefetch_buffer.cc
+@@ -884,10 +884,10 @@ bool FilePrefetchBuffer::TryReadFromCacheUntracked(
+     // data length, thus we need a hash_map to record the correct locations in 
+     // the prefetch buffer.
+     uint16_t* tmp = nullptr;
+-    if (opts.alens_addr) {
+-      assert(opts.decompressed_read);
++    if (opts.decompressed_read && opts.alens_addr) {
+       tmp = (uint16_t *)(*opts.alens_addr);
+       hash_map.clear();
++      if (!tmp) return false;
+       uint64_t offset_ac = offset, offset_ad = offset - buf->offset_;
+ #ifndef NDBG
+       uint64_t min_offset_ac = offset_ac, min_offset_ad = offset_ad;
+@@ -918,14 +918,21 @@ bool FilePrefetchBuffer::TryReadFromCacheUntracked(
+ #endif
+       offset = buf->offset_ + it->second.first;
+       asize = it->second.second;
+-    } 
++    } else if (opts.decompressed_read) {
++      // The returned range can end at a padded CW or extent boundary.
++      // Only a reported OOB entry identifies a decoded block in this buffer.
++      return false;
++    }
+   }
+ 
+   buf = GetFirstBuffer();
+   if (copy_to_overlap_buffer) {
+     buf = overlap_buf_;
+   }
++  if (offset < buf->offset_) return false;
+   uint64_t offset_in_buffer = offset - buf->offset_;
++  if (offset_in_buffer > buf->CurrentSize() ||
++      asize > buf->CurrentSize() - offset_in_buffer) return false;
+   *result = Slice(buf->buffer_.BufferStart() + offset_in_buffer, asize);
+ #ifndef NDBG
+   printf("finish try read from cache, offset %lu asize %lu oib %lu\n", offset, asize, offset_in_buffer);
+diff --git a/rocksdb/table/block_fetcher.cc b/rocksdb/table/block_fetcher.cc
+index 1beaa9b9c96fdde3ea962c0fa35a704cb8d0fd48..35aba9ea24e22d23a8f974d660e9a4bdf42f4789 100644
+--- a/rocksdb/table/block_fetcher.cc
++++ b/rocksdb/table/block_fetcher.cc
+@@ -50,31 +50,14 @@ inline void BlockFetcher::ProcessTrailerIfPresent() {
+   }
+ }
+ 
+-inline void BlockFetcher::ProcessTrailerIfPresent_CZNS(size_t asize) {
+-  assert(footer_.GetBlockTrailerSize() == BlockBasedTable::kBlockTrailerSize);
+-
+-  size_t block_size = 0;
+-  if (prefetch_buffer_ != nullptr) {
+-    // Use hash_map to fetch the correct decompressed data
+-    auto& hash_map = prefetch_buffer_->GetFirstBuffer()->hash_map; // TO FIX
+-    auto it = hash_map.find(handle_.offset());
+-    if (it != hash_map.end()) {
+-      assert(!asize);
+-#ifndef NDBG
+-      printf("in ProcessTrailerIfPresent_CZNS, bs %d\n", it->second.second);
+-#endif
+-      block_size = it->second.second;
+-    }
+-  } else {
+-    assert(asize);
+-#ifndef NDBG
+-    printf("in ProcessTrailerIfPresent_CZNS, bs %lu\n", asize);
+-#endif
+-    block_size = asize;
++inline void BlockFetcher::ProcessTrailerIfPresent_CZNS(size_t /*asize*/) {
++  const size_t trailer = footer_.GetBlockTrailerSize();
++  if (slice_.size() < trailer) {
++    io_status_ = IOStatus::Corruption("Truncated CCZNS data block");
++    return;
+   }
+-  block_size -= footer_.GetBlockTrailerSize();
+-  compression_type_ =
+-    BlockBasedTable::GetBlockCompressionType(slice_.data(), block_size);
++  compression_type_ = BlockBasedTable::GetBlockCompressionType(
++      slice_.data(), slice_.size() - trailer);
+ }
+ 
+ inline bool BlockFetcher::TryGetUncompressBlockFromPersistentCache() {
+@@ -358,32 +341,21 @@ IOStatus BlockFetcher::ReadBlockContents() {
+       }
+     }
+     
+-    // The after-compressed data length is not the same as the after-DEcompressed
+-    // data length, thus we need a hash_map to record the correct locations in 
+-    // the prefetch buffer.
+-    if (prefetch_buffer_ != nullptr) {
+-      uint16_t* tmp = nullptr;
+-      auto buf = prefetch_buffer_->GetFirstBuffer();
+-      auto& hash_map = buf->hash_map;
+-
+-      if (opts.alens_addr) {
+-        assert(opts.decompressed_read);
+-        tmp = (uint16_t *)(*opts.alens_addr);
+-        hash_map.clear();
+-        uint64_t offset_ac = handle_.offset(), offset_ad = handle_.offset() - buf->offset_;
+-#ifndef NDBG
+-        uint64_t min_offset_ac = offset_ac, min_offset_ad = offset_ad;
+-#endif
+-        for (int i = 1; i <= *tmp; i++) {
+-          offset_ac += tmp[i << 1];
+-          offset_ad += tmp[(i << 1) - 1];
++    // A flexible device read can return several decoded blocks. This direct
++    // result is not the prefetch buffer: the block handle names only its
++    // first block. OOB pairs give [decoded bytes, encoded bytes] per block.
++    if (opts.alens_addr) {
++      auto* records = reinterpret_cast<uint16_t*>(alens);
++      if (io_status_.ok()) {
++        if (!records || records[0] == 0 ||
++            records[1] < footer_.GetBlockTrailerSize() ||
++            records[1] > slice_.size() || records[1] != handle_.prev_size()) {
++          free(records);
++          return IOStatus::Corruption("CCZNS read does not contain the indexed block");
+         }
+-#ifndef NDBG
+-        printf("renew hashmap before decompressed [%lu, %lu] -> after [%lu, %lu], cursz %lu ofst %lu\n", min_offset_ac, offset_ac, min_offset_ad, offset_ad,
+-                hash_map.size(), buf->offset_);
+-#endif
+-        free(tmp);
++        slice_ = Slice(slice_.data(), records[1]);
+       }
++      free(records);
+     }
+ 
+     // TODO: introduce dedicated perf counter for range tombstones
+diff --git a/zenfs/fs/io_zenfs.cc b/zenfs/fs/io_zenfs.cc
+index 08213dfa4d59c7f91b8cfa3fc80531b1d1c03fc2..35a29c108c224a7cf3d9f1359064d3379c3d6c66 100644
+--- a/zenfs/fs/io_zenfs.cc
++++ b/zenfs/fs/io_zenfs.cc
+@@ -419,7 +419,11 @@ IOStatus ZoneFile::PositionedRead(uint64_t offset, size_t n, Slice* result,
+       if (data_len % block_sz != 0)
+         data_len += block_sz - data_len % block_sz;
+       metadata_len = data_len / block_sz * oob_sz;
+-      metadata = malloc(metadata_len);
++      metadata = calloc(1, metadata_len);
++      if (!metadata) {
++        free(tmp);
++        return IOStatus::IOError("CCZNS read metadata allocation failed");
++      }
+     }
+ 
+     uint64_t r_off_page = r_off >> 12;
+@@ -437,11 +441,18 @@ IOStatus ZoneFile::PositionedRead(uint64_t offset, size_t n, Slice* result,
+       cdw14 = 0;
+     }
+ 
++    // NVMe returns full logical blocks, while a ZenFS extent (notably a
++    // sparse WAL segment) may start and end inside a block. Only return
++    // the requested extent bytes to the caller's n-byte scratch buffer.
++    std::vector<char> aligned_data;
++    if (!decompressed_read && (intra_block_ofst != 0 || data_len != pread_sz))
++      aligned_data.resize(data_len);
++
+     struct nvme_passthru_cmd cmd = {
+       .opcode = 2, // read
+       .nsid = 1,
+       .metadata = (__u64)metadata,
+-      .addr = (__u64)ptr,
++      .addr = (__u64)(aligned_data.empty() ? ptr : aligned_data.data()),
+       .metadata_len = metadata_len,
+       .data_len = data_len,
+       .cdw10 = (__u32)(r_off_page & 0xffffffff),
+@@ -466,6 +477,7 @@ IOStatus ZoneFile::PositionedRead(uint64_t offset, size_t n, Slice* result,
+     // zbd_->read_io_count ++;
+ 
+     if (ret != 0) {
++      free(metadata);
+       if (ret == -1 && errno == EINTR)
+         continue;
+       r = ret;
+@@ -474,14 +486,24 @@ IOStatus ZoneFile::PositionedRead(uint64_t offset, size_t n, Slice* result,
+       break;
+     }
+ 
++    if (!aligned_data.empty())
++      memcpy(ptr, aligned_data.data() + intra_block_ofst, pread_sz);
++
+     uint16_t *md = (uint16_t *)metadata;
+     uint32_t asize = 0;
+     if (decompressed_read) {
+-      for (int i = 1; i <= *md; i++)
+-        asize += md[(i << 1) - 1];
+-      if ((asize > data_len) || ((uint32_t)(*md) * 4 + 2 > metadata_len))
+-        printf("space overflow, asize %u data_len %u fx? %d num %d mlen %u\n", asize, data_len, 
+-                flexible_mode, *md, metadata_len);
++      if (!md || metadata_len < sizeof(*md) ||
++          size_t(*md) > (metadata_len / sizeof(*md) - 1) / 2) {
++        free(tmp);
++        free(metadata);
++        return IOStatus::Corruption("Invalid CCZNS read metadata length");
++      }
++      for (int i = 1; i <= *md; i++) asize += md[(i << 1) - 1];
++      if (asize > data_len) {
++        free(tmp);
++        free(metadata);
++        return IOStatus::Corruption("Invalid CCZNS decompressed read length");
++      }
+     }
+ 
+     ptr += decompressed_read? asize : pread_sz;
+@@ -502,7 +524,7 @@ IOStatus ZoneFile::PositionedRead(uint64_t offset, size_t n, Slice* result,
+ #endif
+     }
+ 
+-    if (alens_addr) {
++    if (alens_addr && decompressed_read) {
+       if (read == r_sz && read_time == 1) {
+         tmp = (uint16_t*)metadata;
+       } else if (read != r_sz && read_time == 1) {
+@@ -514,12 +536,26 @@ IOStatus ZoneFile::PositionedRead(uint64_t offset, size_t n, Slice* result,
+         free(metadata);
+       } else {
+         // read I/O crosses different extents, thus we need to concatenate metadata together;
+-        tmp = (uint16_t*)realloc(tmp, tmp_len + metadata_len);
++        const size_t entries = static_cast<size_t>(*md) * 2;
++        if (static_cast<unsigned>(*tmp) + *md > UINT16_MAX) {
++          free(tmp);
++          free(metadata);
++          return IOStatus::Corruption("Too many CCZNS read records");
++        }
++        void* grown = realloc(tmp, (tmp_len + entries) * sizeof(*tmp));
++        if (!grown) {
++          free(tmp);
++          free(metadata);
++          return IOStatus::IOError("CCZNS read metadata allocation failed");
++        }
++        tmp = static_cast<uint16_t*>(grown);
+         *tmp = *tmp + *md;
+         memcpy(tmp + tmp_len, md + 1, (*md << 1) * sizeof(uint16_t));
+         tmp_len += (*md << 1);
+         free(metadata);
+       }
++    } else if (metadata) {
++      free(metadata);
+     }
+   }
+ 

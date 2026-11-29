@@ -1,0 +1,84 @@
+--- a/hw/femu/backend/dram.c
++++ b/hw/femu/backend/dram.c
+@@ -9,7 +9,7 @@
+     b->size = nbytes;
+     b->logical_space = g_malloc0(nbytes);
+ 
+-    if (mlock(b->logical_space, nbytes) == -1) {
++    if (!getenv("SSTLAB_PAGEABLE") && mlock(b->logical_space, nbytes) == -1) {
+         femu_err("Failed to pin the memory backend to the host DRAM\n");
+         g_free(b->logical_space);
+         abort();
+--- a/hw/femu/nvme-io.c
++++ b/hw/femu/nvme-io.c
+@@ -328,6 +328,10 @@
+     int rc, lb_size = ssd->sp.secsz, entry_cnt, first; // TO FIX
+     uint32_t min_compressed_time = n->min_compressed_time, min_decompressed_time = n->min_decompressed_time;
+     uint32_t compressed_time, decompressed_time;
++    const char *log_path = getenv("SSTLAB_TRACE");
++    FILE *trace = log_path ? fopen(log_path, "a") : NULL;
++    if (log_path && !trace) { perror("SSTLAB_TRACE"); abort(); }
++    if (trace) { setvbuf(trace, NULL, _IOLBF, 0); }
+     uint64_t slba, data_offset, pz_slba, max_data_length;
+     uint32_t data_size, num_partitions, zone_idx, nlb, compressed_nlb, byte_offset, byte_increment, delta, *last_post = NULL;
+     uint16_t *tmp = NULL, *tmp2 = NULL, intra_block_ofst; //, pad_sz;
+@@ -488,6 +492,18 @@
+                   femu_debug_time("byte_increment %u byte_offset %u\n", byte_increment, byte_offset);
+                 }
+ 
++                if (trace) {
++                    uint64_t valid = 0;
++                    for (int part = 1; !n->fixed_compression_ratio && part <= num_partitions; part++) {
++                        valid += tmp2[part];
++                    }
++                    fprintf(trace, "{\"event\":\"cczns_compress\",\"slba\":%" PRIu64
++                            ",\"zone\":%u,\"valid_bytes\":%" PRIu64 ",\"dma_bytes\":%u,"
++                            "\"encoded_bytes\":%u,\"media_bytes\":%u,\"partitions\":%u,"
++                            "\"fixed_ratio\":%u}\n", slba, zone_idx, valid, data_size,
++                            byte_offset, n->page_padding ? DIV_ROUND_UP(byte_offset, lb_size) * lb_size :
++                            byte_offset, num_partitions, n->fixed_compression_ratio);
++                }
+                 if (n->page_padding && byte_offset % lb_size != 0) {
+                   // pad data to integer logical blocks
+                   delta = lb_size - (byte_offset % lb_size);
+@@ -594,8 +610,17 @@
+         }
+ 
+         // actually process I/O in master
+-        if (nvme_io_cmd(n, &(req->cmd), req) != NVME_SUCCESS)
++        req->status = nvme_io_cmd(n, &(req->cmd), req);
++        if (req->status != NVME_SUCCESS)
+             femu_err("I/O is not successful\n");
++        if (trace && (req->cmd.opcode == NVME_CMD_READ ||
++                      (req->cmd.opcode == NVME_CMD_WRITE && !req->is_compress))) {
++            NvmeRwCmd *logged = (NvmeRwCmd *)&req->cmd;
++            fprintf(trace, "{\"event\":\"cczns_io\",\"opcode\":%u,\"slba\":%" PRIu64
++                    ",\"dma_bytes\":%u,\"read_copy\":%u,\"status\":%u}\n", req->cmd.opcode,
++                    le64_to_cpu(logged->slba), (le16_to_cpu(logged->nlb)+1)*lb_size,
++                    req->cmd.opcode == NVME_CMD_READ && req->is_decompress, req->status);
++        }
+         femu_debug_time("after io processing\n");
+         // send request back to cq poller
+         rc = femu_ring_enqueue(n->to_ftl[req->poller_id], (void *)&req, 1);
+--- a/hw/femu/zns/zns.c
++++ b/hw/femu/zns/zns.c
+@@ -2,7 +2,7 @@
+ #include "./znsftl.h"
+ 
+ #define MIN_DISCARD_GRANULARITY     (4 * KiB)
+-#define NVME_DEFAULT_ZONE_SIZE      (1024 * MiB)
++#define NVME_DEFAULT_ZONE_SIZE      (128 * MiB)
+ #define NVME_DEFAULT_MAX_AZ_SIZE    (128 * KiB)
+ 
+ static inline uint32_t zns_zone_idx(NvmeNamespace *ns, uint64_t slba)
+--- a/hw/femu/zns/znsftl.c
++++ b/hw/femu/zns/znsftl.c
+@@ -165,7 +165,7 @@
+         ssd->zone_size_log2 = 63 - clz64(ssd->zone_size);
+     }
+ 
+-    ssd->zone_num = spp->tt_pgs / spp->pgs_per_zone;
++    ssd->zone_num = n->num_zones; /* Allocate per-zone state for exposed capacity. */
+     ssd->zone_array = g_malloc0(sizeof(Zone) * ssd->zone_num);
+ 
+     ssd->total_amp = ssd->total_cwrite = ssd->total_write = 0;

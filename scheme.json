@@ -1,0 +1,5 @@
+{
+  "scheme": "cczns",
+  "device": "femu,devsz_mb=12288,femu_mode=3,lba_index=3,queues=4,multipoller_enabled=0,space_amp=4,num_master=1,num_worker=2,fixed_compression_ratio=0",
+  "guest_options": {}
+}
