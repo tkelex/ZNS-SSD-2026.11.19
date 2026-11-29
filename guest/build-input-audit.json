@@ -1,27 +1,73 @@
-[
-  {
-    "scheme": "baseline",
-    "upstream_tracked_matched": 910,
-    "different_live_source_files": [],
-    "missing_live_sources": [],
-    "compile_rule_units": 343,
-    "generated_or_untracked_units": [
-      "util/build_version.cc"
-    ],
-    "archive_member_count": 339
+{
+  "build_input_checks": [
+    {
+      "scheme": "baseline",
+      "upstream_tracked_matched": 910,
+      "different_live_source_files": [],
+      "missing_live_sources": [],
+      "compile_rule_units": 343,
+      "generated_or_untracked_units": [
+        "util/build_version.cc"
+      ],
+      "archive_member_count": 339
+    },
+    {
+      "scheme": "cczns",
+      "upstream_tracked_matched": 908,
+      "different_live_source_files": [
+        "file/writable_file_writer.cc",
+        "table/block_based/block_based_table_builder.cc"
+      ],
+      "missing_live_sources": [],
+      "compile_rule_units": 343,
+      "generated_or_untracked_units": [
+        "util/build_version.cc"
+      ],
+      "archive_member_count": 339
+    }
+  ],
+  "clean_checkout_checks": {
+    "baseline": {
+      "rocksdb_source_commit": "c2467b141e840fdba5b3a1810763043e56449fb9",
+      "zenfs_source_commit": "a2c3e4e92c8ee1daac07024ad7fad822beeea523",
+      "ycsb_commit": "b8e5cc1446a3df02f09d045b045434bdebf27405",
+      "hdr_commit": "733b470eced028fac82a3cbfd064f2dcf545c6bc",
+      "make_plan_lines": 351,
+      "zenfs_version_header": "#pragma once\n#define ZENFS_VERSION \"v2.1.5\"",
+      "zenfs_and_verify_link_check_suite": "baseline",
+      "zenfs_and_verify_linked_with_pinned_headers": true
+    },
+    "cczns": {
+      "rocksdb_source_commit": "f94914657b33b0437c81605b3c56ced2c0c70b82",
+      "zenfs_source_commit": "f94914657b33b0437c81605b3c56ced2c0c70b82",
+      "ycsb_commit": "b8e5cc1446a3df02f09d045b045434bdebf27405",
+      "hdr_commit": "733b470eced028fac82a3cbfd064f2dcf545c6bc",
+      "make_plan_lines": 351,
+      "zenfs_version_header": "#pragma once\n#define ZENFS_VERSION \"cczns-f94914657b-dirty\"",
+      "zenfs_and_verify_link_check_suite": "cczns",
+      "zenfs_and_verify_linked_with_pinned_headers": true
+    },
+    "heat-aware-only": {
+      "rocksdb_source_commit": "c2467b141e840fdba5b3a1810763043e56449fb9",
+      "zenfs_source_commit": "a2c3e4e92c8ee1daac07024ad7fad822beeea523",
+      "ycsb_commit": "b8e5cc1446a3df02f09d045b045434bdebf27405",
+      "hdr_commit": "733b470eced028fac82a3cbfd064f2dcf545c6bc",
+      "make_plan_lines": 351,
+      "zenfs_version_header": "#pragma once\n#define ZENFS_VERSION \"v2.1.5-dirty\"",
+      "zenfs_and_verify_link_check_suite": "sst",
+      "zenfs_and_verify_linked_with_pinned_headers": true
+    },
+    "co-design": {
+      "rocksdb_source_commit": "c2467b141e840fdba5b3a1810763043e56449fb9",
+      "zenfs_source_commit": "a2c3e4e92c8ee1daac07024ad7fad822beeea523",
+      "ycsb_commit": "b8e5cc1446a3df02f09d045b045434bdebf27405",
+      "hdr_commit": "733b470eced028fac82a3cbfd064f2dcf545c6bc",
+      "make_plan_lines": 351,
+      "zenfs_version_header": "#pragma once\n#define ZENFS_VERSION \"v2.1.5-dirty\"",
+      "zenfs_and_verify_link_check_suite": "sst",
+      "zenfs_and_verify_linked_with_pinned_headers": true
+    }
   },
-  {
-    "scheme": "cczns",
-    "upstream_tracked_matched": 908,
-    "different_live_source_files": [
-      "file/writable_file_writer.cc",
-      "table/block_based/block_based_table_builder.cc"
-    ],
-    "missing_live_sources": [],
-    "compile_rule_units": 343,
-    "generated_or_untracked_units": [
-      "util/build_version.cc"
-    ],
-    "archive_member_count": 339
-  }
-]
+  "full_library_rebuild_performed": false,
+  "upstream_license_files_matched": 11
+}
